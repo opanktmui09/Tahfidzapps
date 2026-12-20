@@ -284,7 +284,7 @@ Pool buildPool(Map<String, dynamic> p) {
     for (final x in QuranData.surah(s).ayat.sublist(a - 1, b)) {
       final id = '${x.s}:${x.n}';
       if (byId.containsKey(id)) continue;
-      final w = ((weak != null && weak.contains(x.n)) ? 3 : 1) + min(2, _int(gm[id]));
+      final w = ((weak != null && weak.contains(x.n)) ? 3 : 1) + min<int>(2, _int(gm[id]));
       final pa = PoolAyah(x, w);
       byId[id] = pa;
       list.add(pa);
