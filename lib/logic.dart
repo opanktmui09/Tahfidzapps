@@ -488,3 +488,120 @@ List<List<String>> segmentWords(List<String> words, int maxPer, int chunk) {
   }
   return segs;
 }
+
+// ---------- riwayat sesi & rekaman (untuk Mode Ibu) ----------
+List<dynamic> recsOf(Map<String, dynamic> p) {
+  if (p['recs'] is! List) p['recs'] = <dynamic>[];
+  return p['recs'] as List<dynamic>;
+}
+
+/// Tambah riwayat sesi (terbaru di depan). Mengembalikan path rekaman lama yang boleh dihapus.
+List<String> addRec(AppState app, Map<String, dynamic> p, {required String key, required String r, required String how, String? path}) {
+  final recs = recsOf(p);
+  recs.insert(0, <String, dynamic>{'id': 'r${DateTime.now().millisecondsSinceEpoch}', 'key': key, 't': DateTime.now().millisecondsSinceEpoch, 'r': r, 'how': how, 'path': path});
+  final old = <String>[];
+  while (recs.length > 40) {
+    final x = recs.removeLast();
+    if (x is Map && x['path'] is String) old.add(x['path'] as String);
+  }
+  app.save();
+  return old;
+}
+
+/// Ibu mengoreksi hasil sebuah sesi: Lancar → Ragu → Lupa → Lancar.
+String correctRec(AppState app, Map<String, dynamic> p, Map<String, dynamic> rec) {
+  const order = ['l', 'r', 'x'];
+  final next = order[(order.indexOf('${rec['r']}') + 1) % 3];
+  rec['r'] = next;
+  rec['edited'] = true;
+  final key = '${rec['key']}';
+  final newest = recsOf(p).firstWhere((x) => x is Map && x['key'] == key, orElse: () => null);
+  final m = memOf(p)[key];
+  if (identical(newest, rec) && m is Map<String, dynamic>) {
+    if (m['last'] == 'l') m['box'] = max(0, _int(m['box']) - 1);
+    m['n'] = max(0, _int(m['n']) - 1);
+    final weak = m['weak'] is List ? (m['weak'] as List).whereType<int>().toList() : <int>[];
+    applyResult(app, p, key, next, weak, noDay: true);
+  } else {
+    app.save();
+  }
+  return next;
+}
+
+class Stats {
+  final StreakInfo si;
+  final int bagian;
+  final int ayat;
+  final int mutqin;
+  final int aktif;
+  final int sesi;
+  final int jatuhTempo;
+  final int belumPernah;
+  final List<String> weak;
+  final List<String> lancar;
+  const Stats(this.si, this.bagian, this.ayat, this.mutqin, this.aktif, this.sesi, this.jatuhTempo, this.belumPernah, this.weak, this.lancar);
+}
+
+Stats statsOf(Map<String, dynamic> p, String today) {
+  final mem = memOf(p);
+  final days = daysOf(p);
+  var aktif = 0;
+  var sesi = 0;
+  for (var i = 0; i < 7; i++) {
+    final n = _int(days[addDays(today, -i)]);
+    if (n > 0) aktif++;
+    sesi += n;
+  }
+  final keys = mem.keys.toList();
+  String lastOf(String k) => '${(mem[k] as Map)['last']}';
+  final weak = keys.where((k) => lastOf(k) == 'x' || lastOf(k) == 'r').toList()..sort((a, b) => (lastOf(a) == 'x' ? 0 : 1) - (lastOf(b) == 'x' ? 0 : 1));
+  return Stats(
+    streakInfo(p, today),
+    keys.length,
+    keys.fold<int>(0, (x, k) => x + parseKey(k).count),
+    keys.where((k) => _int((mem[k] as Map)['pass']) > 0).length,
+    aktif,
+    sesi,
+    dueList(p, today).length,
+    keys.where((k) => (mem[k] as Map)['last'] == null).length,
+    weak,
+    keys.where((k) => lastOf(k) == 'l').toList(),
+  );
+}
+
+const _bulan = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+String tanggalPanjang(String ds) {
+  final d = _noon(ds);
+  return '${d.day} ${_bulan[d.month - 1]} ${d.year}';
+}
+
+String reportText(Map<String, dynamic> p, String today, {required bool weekly}) {
+  final s = statsOf(p, today);
+  final mem = memOf(p);
+  final lines = <String>[
+    '*Laporan murojaah ${p['name'] ?? ''}*',
+    weekly ? '7 hari terakhir, sampai ${tanggalPanjang(today)}' : tanggalPanjang(today),
+    '',
+    '🔥 Istiqamah: ${s.si.n} hari (udzur minggu ini ${s.si.udz}/2)',
+    '📅 Aktif ${s.aktif} dari 7 hari · ${s.sesi} sesi murojaah',
+    '📖 Hafalan terdaftar: ${s.ayat} ayat (${s.bagian} bagian)',
+    '🏅 Lolos uji mutqin: ${s.mutqin} bagian',
+  ];
+  String withWeak(String k) {
+    final w = (mem[k] as Map)['weak'];
+    return (w is List && w.isNotEmpty) ? '${secLabel(k)} (ayat ${w.join(', ')})' : secLabel(k);
+  }
+
+  if (weekly) {
+    lines.add('');
+    lines.add('✅ Lancar: ${s.lancar.isEmpty ? '-' : s.lancar.map(secLabel).join(', ')}');
+    lines.add('⚠ Perlu disimak: ${s.weak.isEmpty ? '-' : s.weak.map(withWeak).join('; ')}');
+    lines.add('');
+    lines.add('Catatan: penilaian berasal dari anak atau orang tua di aplikasi. Mohon disimak langsung, Ustadzah.');
+  } else if (s.weak.isNotEmpty) {
+    lines.add('⚠ Perlu diulang: ${s.weak.map(secLabel).join(', ')}');
+  }
+  lines.add('');
+  lines.add('_dikirim dari Susun Ayat_');
+  return lines.join('\n');
+}

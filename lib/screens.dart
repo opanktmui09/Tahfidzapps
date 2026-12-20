@@ -271,64 +271,6 @@ Future<bool> askPin(BuildContext context) async {
   return ok == true;
 }
 
-// ---------- mode ibu (dasar) ----------
-class IbuScreen extends StatelessWidget {
-  const IbuScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final app = AppScope.of(context);
-    final tl = app.trialLeft;
-    final prem = app.db['prem'] == true;
-    final status = prem ? '👑 Premium Keluarga aktif' : (tl > 0 ? '🎁 Masa coba Premium · sisa $tl hari' : 'Paket Gratis');
-    return Scaffold(
-      appBar: AppBar(title: const Text('👩 Mode Ibu')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          SoftCard(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(status, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 4),
-              Text(
-                app.isPrem ? '30 juz terbuka dan sampai 4 anak.' : 'Juz 30 gratis selamanya, 1 anak. Juz lain terbuka di Premium (Rp 9.900/bulan atau Rp 99.000/tahun).',
-                style: const TextStyle(color: Colors.black54, height: 1.4),
-              ),
-              const SizedBox(height: 10),
-              const Text('Simulasi: tidak ada pembayaran di versi uji ini.', style: TextStyle(color: kMuted, fontSize: 13)),
-              const SizedBox(height: 8),
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                if (!prem && app.db['trial'] == null)
-                  FilledButton.tonal(onPressed: () => app.setValue('trial', app.today), child: const Text('Coba gratis 14 hari')),
-                if (!prem) FilledButton(onPressed: () => app.setValue('prem', true), child: const Text('Aktifkan Premium (simulasi)')),
-                if (prem) OutlinedButton(onPressed: () => app.setValue('prem', false), child: const Text('Kembali ke Gratis')),
-                if (!prem && app.db['trial'] != null)
-                  OutlinedButton(onPressed: () => app.setValue('trial', null), child: const Text('Ulangi masa coba (tes)')),
-              ]),
-            ]),
-          ),
-          const SectionTitle('🧪 Alat uji'),
-          SoftCard(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Tanggal aplikasi: ${app.today}${app.dayOffset > 0 ? ' (maju ${app.dayOffset} hari)' : ''}'),
-              const SizedBox(height: 8),
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                OutlinedButton(onPressed: () => app.setValue('dayOffset', app.dayOffset + 1), child: const Text('Majukan 1 hari')),
-                OutlinedButton(onPressed: () => app.setValue('dayOffset', app.dayOffset + 7), child: const Text('Majukan 7 hari')),
-                if (app.dayOffset > 0) OutlinedButton(onPressed: () => app.setValue('dayOffset', 0), child: const Text('Tanggal asli')),
-              ]),
-            ]),
-          ),
-          const SoftCard(
-            color: kSoft,
-            child: Text('Laporan, rekaman, setoran, dan kartu capaian menyusul di tahap 3.', style: TextStyle(color: kGreenDark)),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 // ---------- setelan ----------
 class SetelanScreen extends StatelessWidget {
   final void Function(int) onOpenTab;
@@ -395,6 +337,16 @@ class SetelanScreen extends StatelessWidget {
               subtitle: const Text('Setelah selesai, mulai lagi dari ayat awal'),
             ),
           ),
+          const SectionTitle('Murojaah'),
+          SoftCard(
+            padding: EdgeInsets.zero,
+            child: SwitchListTile(
+              value: app.db['recOn'] != false,
+              onChanged: (v) => app.setValue('recOn', v),
+              title: const Text('Rekam untuk Ibu', style: TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: const Text('Tombol rekam muncul saat murojaah, supaya Ibu bisa mendengar'),
+            ),
+          ),
           const SectionTitle('Orang tua'),
           SoftCard(
             onTap: () => onOpenTab(3),
@@ -404,14 +356,14 @@ class SetelanScreen extends StatelessWidget {
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Mode Ibu', style: TextStyle(fontWeight: FontWeight.w800)),
-                  Text('Paket Premium, PIN, dan alat uji (pakai PIN)', style: TextStyle(color: Colors.black54)),
+                  Text('Laporan, setoran, rekaman, paket, PIN (pakai PIN)', style: TextStyle(color: Colors.black54)),
                 ]),
               ),
               Icon(Icons.chevron_right, color: kMuted),
             ]),
           ),
           const SizedBox(height: 12),
-          const Text('Susun Ayat · versi Flutter tahap 2 (uji coba)', textAlign: TextAlign.center, style: TextStyle(color: Colors.black45, fontSize: 12)),
+          const Text('Susun Ayat · versi Flutter tahap 3 (uji coba)', textAlign: TextAlign.center, style: TextStyle(color: Colors.black45, fontSize: 12)),
         ],
       ),
     );

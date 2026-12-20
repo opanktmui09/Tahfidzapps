@@ -1,4 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 
 import 'core.dart';
 import 'logic.dart';
@@ -354,8 +358,50 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
   bool _revealed = false;
   bool _hint = false;
   final Map<int, String> _marks = {};
+  final AudioRecorder _recorder = AudioRecorder();
+  bool _recording = false;
+  String? _recPath;
 
   String get _key => widget.queue[_qi];
+
+  @override
+  void dispose() {
+    _recorder.dispose();
+    super.dispose();
+  }
+
+  Future<void> _toggleRec() async {
+    if (_recording) {
+      String? path;
+      try {
+        path = await _recorder.stop();
+      } catch (_) {}
+      if (mounted) {
+        setState(() {
+          _recording = false;
+          _recPath = path ?? _recPath;
+        });
+      }
+      return;
+    }
+    try {
+      if (!await _recorder.hasPermission()) {
+        if (mounted) toast(context, 'Izin mikrofon belum diberikan. Murojaah tetap bisa tanpa rekaman.');
+        return;
+      }
+      final dir = await getApplicationDocumentsDirectory();
+      final path = '${dir.path}/rec_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await _recorder.start(const RecordConfig(), path: path);
+      if (mounted) setState(() => _recording = true);
+    } catch (_) {
+      if (mounted) toast(context, 'Tidak bisa merekam di perangkat ini.');
+    }
+  }
+
+  Future<void> _reveal() async {
+    if (_recording) await _toggleRec();
+    if (mounted) setState(() => _revealed = true);
+  }
 
   void _save() {
     final app = AppScope.of(context);
@@ -370,6 +416,13 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
     final r = vals.contains('x') ? 'x' : (vals.contains('r') ? 'r' : 'l');
     final weak = ns.where((n) => _marks[n] != 'l').toList();
     applyResult(app, p, _key, r, weak);
+    for (final old in addRec(app, p, key: _key, r: r, how: 'sendiri', path: _recPath)) {
+      try {
+        File(old).deleteSync();
+      } catch (_) {}
+    }
+    final hadRec = _recPath != null;
+    _recPath = null;
     final sticker = reward(app, p, 'M:$_key', r == 'l' ? 3 : (r == 'r' ? 2 : 1), 0);
     final m = memOf(p)[_key] as Map;
     final more = _qi < widget.queue.length - 1;
@@ -383,6 +436,7 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
           Text(secLabel(_key), style: const TextStyle(color: Colors.black54)),
           const SizedBox(height: 8),
           Text(r == 'l' ? 'Diulang lagi ${dayDiff(app.today, '${m['due']}')} hari lagi.' : 'Ayat yang ragu atau lupa muncul lagi besok.', textAlign: TextAlign.center, style: const TextStyle(color: kMuted, fontSize: 13)),
+          if (hadRec) const Padding(padding: EdgeInsets.only(top: 6), child: Text('🎙️ Rekaman tersimpan untuk Ibu.', style: TextStyle(color: kMuted, fontSize: 13))),
           if (sticker.isNotEmpty) ...[const SizedBox(height: 8), Text(sticker, style: const TextStyle(fontSize: 48)), const Text('Kartu hadiah baru! 🎁', style: TextStyle(fontWeight: FontWeight.w800))],
         ]),
         actionsAlignment: MainAxisAlignment.center,
@@ -460,7 +514,7 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
           child: Text(
-            _revealed ? 'Nilai tiap ayat dengan jujur 😊' : 'Baca semua ayat dari hafalanmu, setelah itu ketuk "Lihat & nilai".',
+            _revealed ? 'Nilai tiap ayat dengan jujur 😊' : (_recording ? '🔴 Merekam… baca semua ayat dari hafalanmu.' : 'Baca semua ayat dari hafalanmu, setelah itu ketuk "Lihat & nilai".'),
             textAlign: TextAlign.center,
             style: const TextStyle(color: kMuted, fontSize: 13),
           ),
@@ -512,7 +566,13 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
                     const SizedBox(width: 10),
                     Expanded(child: FilledButton(onPressed: _save, child: const Text('Simpan penilaian'))),
                   ])
-                : SizedBox(width: double.infinity, child: FilledButton(onPressed: () => setState(() => _revealed = true), child: const Text('👀 Lihat & nilai'))),
+                : Row(children: [
+                    if (AppScope.of(context).db['recOn'] != false) ...[
+                      OutlinedButton(onPressed: _toggleRec, child: Text(_recording ? '■ Berhenti' : (_recPath != null ? '🎙️ Rekam ulang' : '🎙️ Rekam'))),
+                      const SizedBox(width: 10),
+                    ],
+                    Expanded(child: FilledButton(onPressed: _reveal, child: const Text('👀 Lihat & nilai'))),
+                  ]),
           ),
         ),
       ]),
