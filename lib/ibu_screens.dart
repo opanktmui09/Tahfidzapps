@@ -257,7 +257,7 @@ class _IbuScreenState extends State<IbuScreen> {
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(secLabel('${r['key']}'), style: const TextStyle(fontWeight: FontWeight.w800)),
-                      Text('${_when(r['t'])} · ${r['how'] == 'ibu' ? 'disimak Ibu' : 'nilai sendiri'}${r['edited'] == true ? ' · dikoreksi Ibu' : ''}', style: const TextStyle(color: Colors.black54, fontSize: 13)),
+                      Text('${_when(r['t'])} · ${r['how'] == 'ibu' ? 'disimak Ibu' : (r['how'] == 'suara' ? 'cek suara' : 'nilai sendiri')}${r['edited'] == true ? ' · dikoreksi Ibu' : ''}', style: const TextStyle(color: Colors.black54, fontSize: 13)),
                     ]),
                   ),
                   InkWell(
@@ -272,7 +272,7 @@ class _IbuScreenState extends State<IbuScreen> {
               ),
           const SoftCard(
             color: kSoft,
-            child: Text('Penilaian dibuat anak sendiri. Dengarkan rekamannya, lalu ketuk label hasil untuk mengoreksi. Tajwid dan makhraj tetap perlu disimak Ibu atau ustadzah.', style: TextStyle(color: kGreenDark, height: 1.4)),
+            child: Text('Hasil cek suara adalah perkiraan mesin, dan nilai sendiri dibuat anak. Ketuk label hasil untuk mengoreksi. Tajwid dan makhraj tetap perlu disimak Ibu atau ustadzah.', style: TextStyle(color: kGreenDark, height: 1.4)),
           ),
 
           const SectionTitle('✍️ Setoran ke Ibu'),

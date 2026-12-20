@@ -597,11 +597,130 @@ String reportText(Map<String, dynamic> p, String today, {required bool weekly}) 
     lines.add('✅ Lancar: ${s.lancar.isEmpty ? '-' : s.lancar.map(secLabel).join(', ')}');
     lines.add('⚠ Perlu disimak: ${s.weak.isEmpty ? '-' : s.weak.map(withWeak).join('; ')}');
     lines.add('');
-    lines.add('Catatan: penilaian berasal dari anak atau orang tua di aplikasi. Mohon disimak langsung, Ustadzah.');
+    lines.add('Catatan: hasil berasal dari cek suara aplikasi atau penilaian anak dan orang tua. Mohon disimak langsung, Ustadzah.');
   } else if (s.weak.isNotEmpty) {
     lines.add('⚠ Perlu diulang: ${s.weak.map(secLabel).join(', ')}');
   }
   lines.add('');
   lines.add('_dikirim dari Susun Ayat_');
   return lines.join('\n');
+}
+
+// ---------- cek suara: cocokkan kata yang terdengar dengan ayat ----------
+class ExpWord {
+  final String raw;
+  final int n; // nomor ayat
+  final List<String> v; // ejaan yang diterima
+  const ExpWord(this.raw, this.n, this.v);
+}
+
+/// Kata Utsmani punya beberapa ejaan: alif khanjariyah dibuang, atau dijadikan alif biasa.
+List<String> arVariants(String w) {
+  final base = w.replaceAll('\u0648\u0670', '\u0627').replaceAll('\u0649\u0670', '\u064A');
+  final a = arStrip(w.replaceAll('\u0670', ''));
+  final b = arStrip(base.replaceAll('\u0670', '\u0627'));
+  final c = arStrip(w.replaceAll('\u0648\u0670', '\u0627').replaceAll('\u0670', ''));
+  final out = <String>{a, b, c}.where((x) => x.isNotEmpty).toList();
+  return out.isEmpty ? [arStrip(w)] : out;
+}
+
+List<ExpWord> expWords(Sec c) => [
+      for (final x in ayatOf(c))
+        for (final w in x.ar.split(RegExp(r'\s+')))
+          if (w.isNotEmpty) ExpWord(w, x.n, arVariants(w)),
+    ];
+
+int _lev(String a, String b) {
+  if (a == b) return 0;
+  final m = a.length;
+  final n = b.length;
+  if (m == 0) return n;
+  if (n == 0) return m;
+  var prev = List<int>.generate(n + 1, (j) => j);
+  for (var i = 1; i <= m; i++) {
+    final cur = List<int>.filled(n + 1, 0);
+    cur[0] = i;
+    for (var j = 1; j <= n; j++) {
+      final cost = a.codeUnitAt(i - 1) == b.codeUnitAt(j - 1) ? 0 : 1;
+      cur[j] = min(min(prev[j] + 1, cur[j - 1] + 1), prev[j - 1] + cost);
+    }
+    prev = cur;
+  }
+  return prev[n];
+}
+
+double simStr(String a, String b) {
+  if (a.isEmpty || b.isEmpty) return 0;
+  return 1 - _lev(a, b) / max(a.length, b.length);
+}
+
+/// Pecah teks yang terdengar; gabungkan awalan satu huruf (و ف ب ل ك) ke kata berikutnya.
+List<String> arTokens(String text) {
+  final raw = text.split(RegExp(r'\s+')).map(arStrip).where((x) => x.isNotEmpty).toList();
+  final out = <String>[];
+  for (var i = 0; i < raw.length; i++) {
+    if (raw[i].length == 1 && 'وفبلك'.contains(raw[i]) && i + 1 < raw.length) {
+      out.add(raw[i] + raw[i + 1]);
+      i++;
+    } else {
+      out.add(raw[i]);
+    }
+  }
+  return out;
+}
+
+double _simBest(String heard, List<String> vars) => vars.fold<double>(0, (best, v) => max(best, simStr(heard, v)));
+double _need(int len, int k) {
+  final t = len <= 2 ? 0.99 : (len <= 4 ? 0.7 : 0.62);
+  return k > 0 ? min(0.99, t + 0.13) : t;
+}
+
+class AlignResult {
+  final List<int> st; // 0 belum, 1 benar, 2 dibantu, 3 terlewat
+  final int p; // posisi kata berikutnya
+  const AlignResult(this.st, this.p);
+}
+
+AlignResult alignWords(List<ExpWord> exp, List<String> heard, Set<int> hinted) {
+  final st = List<int>.filled(exp.length, 0);
+  var p = 0;
+  void adv() {
+    while (p < exp.length && hinted.contains(p)) {
+      st[p] = 2;
+      p++;
+    }
+  }
+
+  adv();
+  for (final hw in heard) {
+    if (p >= exp.length) break;
+    if (hw.isEmpty) continue;
+    var hit = -1;
+    for (var k = 0; k < 4 && p + k < exp.length; k++) {
+      if (hinted.contains(p + k)) continue;
+      final v = exp[p + k].v;
+      if (_simBest(hw, v) >= _need(v[0].length, k)) {
+        hit = k;
+        break;
+      }
+    }
+    if (hit < 0 && p + 1 < exp.length) {
+      // pengenal suara menyambung dua kata
+      if (simStr(hw, exp[p].v[0] + exp[p + 1].v[0]) >= 0.72) {
+        st[p] = 1;
+        st[p + 1] = 1;
+        p += 2;
+        adv();
+        continue;
+      }
+    }
+    if (hit < 0) continue;
+    for (var k = 0; k < hit; k++) {
+      if (st[p + k] == 0) st[p + k] = 3;
+    }
+    st[p + hit] = 1;
+    p += hit + 1;
+    adv();
+  }
+  return AlignResult(st, p);
 }

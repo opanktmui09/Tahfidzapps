@@ -33,4 +33,17 @@ void main() {
   test('arStrip membuang harakat', () {
     expect(arStrip('قُلۡ'), 'قل');
   });
+  test('cek suara: bacaan benar membuka semua kata', () {
+    const sec = Sec(1, 1, 1);
+    final exp = [for (final w in ['قُلۡ', 'أَعُوذُ', 'بِرَبِّ', 'ٱلنَّاسِ']) ExpWord(w, 1, arVariants(w))];
+    expect(sec.count, 1);
+    final ok = alignWords(exp, arTokens('قل اعوذ برب الناس'), <int>{});
+    expect(ok.p, 4);
+    expect(ok.st, [1, 1, 1, 1]);
+    final skip = alignWords(exp, arTokens('قل برب الناس'), <int>{});
+    expect(skip.st, [1, 3, 1, 1]);
+    final hint = alignWords(exp, arTokens('قل'), <int>{1});
+    expect(hint.st, [1, 2, 0, 0]);
+    expect(hint.p, 2);
+  });
 }

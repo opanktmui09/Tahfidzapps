@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+import 'package:speech_to_text/speech_recognition_result.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 
 import 'core.dart';
 import 'logic.dart';
@@ -344,7 +346,7 @@ class PickMurojaahScreen extends StatelessWidget {
   }
 }
 
-// ---------- murojaah: baca tanpa lihat, lalu nilai sendiri ----------
+// ---------- murojaah: cek suara otomatis, atau baca lalu nilai sendiri ----------
 class MurojaahScreen extends StatefulWidget {
   final List<String> queue;
   const MurojaahScreen({super.key, required this.queue});
@@ -357,19 +359,62 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
   int _qi = 0;
   bool _revealed = false;
   bool _hint = false;
+  bool _started = false;
   final Map<int, String> _marks = {};
+
+  // rekam (hanya di mode nilai sendiri; mikrofon tidak bisa dipakai dua sekaligus)
   final AudioRecorder _recorder = AudioRecorder();
   bool _recording = false;
   String? _recPath;
 
+  // cek suara
+  final SpeechToText _stt = SpeechToText();
+  bool _voice = false;
+  bool _sttInit = false;
+  bool _listening = false;
+  bool _finishing = false;
+  String? _locale;
+  String _committed = '';
+  String _partial = '';
+  List<ExpWord> _exp = [];
+  List<int> _st = [];
+  int _p = 0;
+  int _fails = 0;
+  final Set<int> _hinted = {};
+
   String get _key => widget.queue[_qi];
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_started) {
+      _started = true;
+      _voice = AppScope.of(context).db['voice'] != false;
+      _setupSection();
+    }
+  }
+
+  void _setupSection() {
+    _exp = expWords(parseKey(_key));
+    _st = List<int>.filled(_exp.length, 0);
+    _p = 0;
+    _hinted.clear();
+    _committed = '';
+    _partial = '';
+    _finishing = false;
+    _revealed = false;
+    _marks.clear();
+  }
+
+  @override
   void dispose() {
+    _listening = false;
+    _stt.cancel();
     _recorder.dispose();
     super.dispose();
   }
 
+  // ----- rekam -----
   Future<void> _toggleRec() async {
     if (_recording) {
       String? path;
@@ -403,9 +448,144 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
     if (mounted) setState(() => _revealed = true);
   }
 
-  void _save() {
-    final app = AppScope.of(context);
-    final p = app.me!;
+  // ----- cek suara -----
+  void _fallback(String msg) {
+    if (!mounted) return;
+    toast(context, msg);
+    setState(() {
+      _voice = false;
+      _listening = false;
+    });
+  }
+
+  Future<void> _toggleMic() async {
+    if (_listening) {
+      _listening = false;
+      try {
+        await _stt.stop();
+      } catch (_) {}
+      if (mounted) setState(() {});
+      return;
+    }
+    if (!_sttInit) {
+      var ok = false;
+      try {
+        ok = await _stt.initialize(onStatus: _onStatus, onError: (_) {});
+      } catch (_) {}
+      if (!ok) {
+        _fallback('Cek suara tidak tersedia atau izin mikrofon ditolak. Pakai nilai sendiri dulu ya.');
+        return;
+      }
+      try {
+        final ar = (await _stt.locales()).where((l) => l.localeId.toLowerCase().startsWith('ar')).toList();
+        if (ar.isEmpty) {
+          _fallback('Bahasa Arab belum tersedia untuk pengenalan suara di HP ini. Pakai nilai sendiri dulu ya.');
+          return;
+        }
+        _locale = ar.firstWhere((l) => l.localeId.replaceAll('-', '_').toLowerCase() == 'ar_sa', orElse: () => ar.first).localeId;
+      } catch (_) {
+        _locale = 'ar_SA';
+      }
+      _sttInit = true;
+    }
+    _fails = 0;
+    if (mounted) setState(() => _listening = true);
+    await _listen();
+  }
+
+  Future<void> _listen() async {
+    try {
+      await _stt.listen(
+        onResult: _onResult,
+        localeId: _locale,
+        listenFor: const Duration(minutes: 3),
+        pauseFor: const Duration(seconds: 8),
+        listenOptions: SpeechListenOptions(partialResults: true, listenMode: ListenMode.dictation, cancelOnError: false),
+      );
+    } catch (_) {
+      if (mounted) {
+        setState(() => _listening = false);
+        toast(context, 'Cek suara berhenti. Ketuk mikrofon untuk mencoba lagi.');
+      }
+    }
+  }
+
+  void _onStatus(String status) {
+    if (status != 'done' || !_listening || !mounted || _finishing) return;
+    if (_partial.isNotEmpty) {
+      _committed = '$_committed $_partial'.trim();
+      _partial = '';
+    }
+    _fails++;
+    if (_fails > 8) {
+      setState(() => _listening = false);
+      return;
+    }
+    Future<void>.delayed(const Duration(milliseconds: 350), () {
+      if (mounted && _listening && !_finishing && !_stt.isListening) _listen();
+    });
+  }
+
+  void _onResult(SpeechRecognitionResult r) {
+    if (!mounted || _finishing) return;
+    if (r.finalResult) {
+      _committed = '$_committed ${r.recognizedWords}'.trim();
+      _partial = '';
+    } else {
+      _partial = r.recognizedWords;
+    }
+    if (r.recognizedWords.isNotEmpty) _fails = 0;
+    _realign();
+  }
+
+  void _realign() {
+    final res = alignWords(_exp, arTokens('$_committed $_partial'), _hinted);
+    setState(() {
+      _st = res.st;
+      _p = res.p;
+    });
+    if (_p >= _exp.length && !_finishing) {
+      _finishing = true;
+      Future<void>.delayed(const Duration(milliseconds: 600), _finishVoice);
+    }
+  }
+
+  void _hintWord() {
+    if (_p < _exp.length) {
+      _hinted.add(_p);
+      _realign();
+    }
+  }
+
+  Future<void> _finishVoice() async {
+    _finishing = true;
+    _listening = false;
+    try {
+      await _stt.stop();
+    } catch (_) {}
+    if (!mounted) return;
+    final tot = <int, int>{};
+    final ok = <int, int>{};
+    final hint = <int, int>{};
+    for (var i = 0; i < _exp.length; i++) {
+      final n = _exp[i].n;
+      tot[n] = (tot[n] ?? 0) + 1;
+      if (_st[i] == 1) ok[n] = (ok[n] ?? 0) + 1;
+      if (_st[i] == 2) hint[n] = (hint[n] ?? 0) + 1;
+    }
+    final weak = <int>[];
+    for (final n in tot.keys) {
+      final acc = (ok[n] ?? 0) / tot[n]!;
+      if (!(acc >= 0.9 && (hint[n] ?? 0) == 0)) weak.add(n);
+    }
+    final acc = _exp.isEmpty ? 0.0 : _st.where((x) => x == 1).length / _exp.length;
+    final r = (acc >= 0.9 && _hinted.length <= 1) ? 'l' : (acc >= 0.6 ? 'r' : 'x');
+    setState(() => _revealed = true);
+    _commit(r, weak, 'suara');
+  }
+
+  // ----- simpan hasil -----
+  void _saveSelf() {
     final c = parseKey(_key);
     final ns = [for (var n = c.a; n <= c.b; n++) n];
     if (ns.any((n) => !_marks.containsKey(n))) {
@@ -414,9 +594,14 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
     }
     final vals = ns.map((n) => _marks[n]!).toList();
     final r = vals.contains('x') ? 'x' : (vals.contains('r') ? 'r' : 'l');
-    final weak = ns.where((n) => _marks[n] != 'l').toList();
+    _commit(r, ns.where((n) => _marks[n] != 'l').toList(), 'sendiri');
+  }
+
+  void _commit(String r, List<int> weak, String how) {
+    final app = AppScope.of(context);
+    final p = app.me!;
     applyResult(app, p, _key, r, weak);
-    for (final old in addRec(app, p, key: _key, r: r, how: 'sendiri', path: _recPath)) {
+    for (final old in addRec(app, p, key: _key, r: r, how: how, path: _recPath)) {
       try {
         File(old).deleteSync();
       } catch (_) {}
@@ -433,7 +618,8 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
         icon: Text(r == 'l' ? '🌟' : (r == 'r' ? '💪' : '🌱'), style: const TextStyle(fontSize: 48)),
         title: Text(r == 'l' ? 'MasyaAllah, lancar!' : (r == 'r' ? 'Bagus, sedikit lagi!' : 'Tidak apa-apa, kita ulang besok ya'), textAlign: TextAlign.center),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text(secLabel(_key), style: const TextStyle(color: Colors.black54)),
+          Text('${secLabel(_key)}${how == 'suara' && _hinted.isNotEmpty ? ' · dibantu ${_hinted.length} kata' : ''}', style: const TextStyle(color: Colors.black54)),
+          if (how == 'suara' && weak.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text('Perlu diulang: ayat ${weak.join(', ')}', style: const TextStyle(color: Colors.black54, fontSize: 13))),
           const SizedBox(height: 8),
           Text(r == 'l' ? 'Diulang lagi ${dayDiff(app.today, '${m['due']}')} hari lagi.' : 'Ayat yang ragu atau lupa muncul lagi besok.', textAlign: TextAlign.center, style: const TextStyle(color: kMuted, fontSize: 13)),
           if (hadRec) const Padding(padding: EdgeInsets.only(top: 6), child: Text('🎙️ Rekaman tersimpan untuk Ibu.', style: TextStyle(color: kMuted, fontSize: 13))),
@@ -447,12 +633,18 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
                 Navigator.pop(ctx);
                 setState(() {
                   _qi++;
-                  _revealed = false;
-                  _marks.clear();
+                  _setupSection();
                 });
               },
               child: const Text('Lanjut misi ▶'),
             ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              setState(_setupSection);
+            },
+            child: const Text('🔁 Ulangi'),
+          ),
           TextButton(
             onPressed: () {
               Navigator.pop(ctx);
@@ -465,11 +657,13 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
     );
   }
 
+  // ----- tampilan -----
   @override
   Widget build(BuildContext context) {
     final c = parseKey(_key);
     final ayat = ayatOf(c);
     const hidden = TextStyle(color: Colors.transparent, decoration: TextDecoration.underline, decorationStyle: TextDecorationStyle.dashed, decorationColor: kHidden, decorationThickness: 2);
+    const shadow = TextStyle(color: Color(0x2E0E7C66));
 
     Widget judge(int n) {
       Widget b(String v, String label, Color col) {
@@ -499,10 +693,109 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
       );
     }
 
+    // teks satu ayat
+    Widget ayahText(Ayah x) {
+      final spans = <InlineSpan>[];
+      if (_voice) {
+        for (var i = 0; i < _exp.length; i++) {
+          if (_exp[i].n != x.n) continue;
+          final s = _st[i];
+          TextStyle? style;
+          if (s == 1) {
+            style = const TextStyle(color: kGreenDark);
+          } else if (s == 2) {
+            style = const TextStyle(color: Color(0xFFC77D00));
+          } else if (s == 3 || _revealed) {
+            style = const TextStyle(color: Color(0xFFE5484D), backgroundColor: Color(0xFFFFE9E9));
+          } else {
+            style = (i == _p && _listening) ? hidden.copyWith(backgroundColor: kHighlight) : (_hint ? shadow : hidden);
+          }
+          spans.add(TextSpan(text: '${_exp[i].raw} ', style: style));
+        }
+      } else {
+        final w = x.ar.split(RegExp(r'\s+'));
+        if (_revealed) {
+          spans.add(TextSpan(text: x.ar));
+        } else if (_hint && w.length > 1) {
+          spans.add(TextSpan(text: w.first));
+          spans.add(TextSpan(text: ' ${w.sublist(1).join(' ')}', style: hidden));
+        } else {
+          spans.add(TextSpan(text: x.ar, style: hidden));
+        }
+      }
+      spans.add(TextSpan(text: ' ۝${arDigits(x.n)}', style: const TextStyle(color: kGreen, fontSize: 20)));
+      return Text.rich(TextSpan(children: spans), textDirection: TextDirection.rtl, style: _arStyle);
+    }
+
+    final heard = '$_committed $_partial'.trim().split(RegExp(r'\s+'));
+    final heardTail = heard.length > 8 ? heard.sublist(heard.length - 8).join(' ') : heard.join(' ');
+    final done = _st.where((x) => x == 1 || x == 2).length;
+
+    String help;
+    if (_voice) {
+      help = _listening ? 'Mendengarkan… bacalah dari awal 🎧' : (_p > 0 ? 'Ketuk mikrofon untuk melanjutkan.' : 'Ketuk mikrofon, lalu baca tanpa melihat ✨');
+    } else if (_revealed) {
+      help = 'Nilai tiap ayat dengan jujur 😊';
+    } else {
+      help = _recording ? '🔴 Merekam… baca semua ayat dari hafalanmu.' : 'Baca semua ayat dari hafalanmu, setelah itu ketuk "Lihat & nilai".';
+    }
+
+    Widget bottom;
+    if (_voice) {
+      bottom = Column(mainAxisSize: MainAxisSize.min, children: [
+        Text(heardTail, maxLines: 1, overflow: TextOverflow.ellipsis, textDirection: TextDirection.rtl, style: const TextStyle(fontFamily: 'AmiriQuran', fontSize: 17, color: Colors.black38)),
+        const SizedBox(height: 4),
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          OutlinedButton(onPressed: _finishing ? null : _hintWord, child: const Text('💡 Bantu 1 kata')),
+          const SizedBox(width: 12),
+          IconButton.filled(
+            tooltip: _listening ? 'Berhenti mendengarkan' : 'Mulai membaca',
+            iconSize: 38,
+            style: IconButton.styleFrom(backgroundColor: _listening ? const Color(0xFFE5484D) : kGreen, padding: const EdgeInsets.all(16)),
+            onPressed: _finishing ? null : _toggleMic,
+            icon: Icon(_listening ? Icons.stop : Icons.mic),
+          ),
+          const SizedBox(width: 12),
+          OutlinedButton(onPressed: _finishing ? null : _finishVoice, child: const Text('✅ Selesai')),
+        ]),
+        TextButton(
+          onPressed: _finishing
+              ? null
+              : () async {
+                  if (_listening) await _toggleMic();
+                  if (mounted) setState(() => _voice = false);
+                },
+          child: const Text('Nilai sendiri saja'),
+        ),
+      ]);
+    } else if (_revealed) {
+      bottom = Row(children: [
+        OutlinedButton(
+          onPressed: () => setState(() {
+            for (final x in ayat) {
+              _marks[x.n] = 'l';
+            }
+          }),
+          child: const Text('✓ Semua lancar'),
+        ),
+        const SizedBox(width: 10),
+        Expanded(child: FilledButton(onPressed: _saveSelf, child: const Text('Simpan penilaian'))),
+      ]);
+    } else {
+      bottom = Row(children: [
+        if (AppScope.of(context).db['recOn'] != false) ...[
+          OutlinedButton(onPressed: _toggleRec, child: Text(_recording ? '■ Berhenti' : (_recPath != null ? '🎙️ Rekam ulang' : '🎙️ Rekam'))),
+          const SizedBox(width: 10),
+        ],
+        Expanded(child: FilledButton(onPressed: _reveal, child: const Text('👀 Lihat & nilai'))),
+      ]);
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.queue.length > 1 ? '${secLabel(_key)} (${_qi + 1}/${widget.queue.length})' : secLabel(_key)),
         actions: [
+          if (_voice) Center(child: Padding(padding: const EdgeInsets.only(right: 4), child: Text('${_exp.isEmpty ? 0 : (done * 100 ~/ _exp.length)}%', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)))),
           if (!_revealed)
             TextButton(
               onPressed: () => setState(() => _hint = !_hint),
@@ -511,13 +804,10 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
         ],
       ),
       body: Column(children: [
+        if (_voice) LinearProgressIndicator(value: _exp.isEmpty ? 0 : done / _exp.length, color: kGold, backgroundColor: kGreenDark, minHeight: 8),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-          child: Text(
-            _revealed ? 'Nilai tiap ayat dengan jujur 😊' : (_recording ? '🔴 Merekam… baca semua ayat dari hafalanmu.' : 'Baca semua ayat dari hafalanmu, setelah itu ketuk "Lihat & nilai".'),
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: kMuted, fontSize: 13),
-          ),
+          child: Text(help, textAlign: TextAlign.center, style: const TextStyle(color: kMuted, fontSize: 13)),
         ),
         Expanded(
           child: ListView(
@@ -528,22 +818,14 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    Builder(builder: (_) {
-                      final w = x.ar.split(RegExp(r'\s+'));
-                      final spans = <InlineSpan>[];
-                      if (_revealed) {
-                        spans.add(TextSpan(text: x.ar));
-                      } else if (_hint && w.length > 1) {
-                        spans.add(TextSpan(text: w.first));
-                        spans.add(TextSpan(text: ' ${w.sublist(1).join(' ')}', style: hidden));
-                      } else {
-                        spans.add(TextSpan(text: x.ar, style: hidden));
-                      }
-                      spans.add(TextSpan(text: ' ۝${arDigits(x.n)}', style: const TextStyle(color: kGreen, fontSize: 20)));
-                      return Text.rich(TextSpan(children: spans), textDirection: TextDirection.rtl, style: _arStyle);
-                    }),
-                    if (_revealed) judge(x.n),
+                    ayahText(x),
+                    if (_revealed && !_voice) judge(x.n),
                   ]),
+                ),
+              if (_voice)
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text('Cek suara adalah perkiraan mesin dan bisa keliru, terutama untuk suara anak. Tajwid dan makhraj tetap perlu disimak Ibu atau ustadzah.', textAlign: TextAlign.center, style: TextStyle(color: Colors.black38, fontSize: 12)),
                 ),
             ],
           ),
@@ -551,29 +833,7 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
         Container(
           decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: Color(0xFFE8D9A8), width: 3))),
           padding: const EdgeInsets.all(12),
-          child: SafeArea(
-            top: false,
-            child: _revealed
-                ? Row(children: [
-                    OutlinedButton(
-                      onPressed: () => setState(() {
-                        for (final x in ayat) {
-                          _marks[x.n] = 'l';
-                        }
-                      }),
-                      child: const Text('✓ Semua lancar'),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(child: FilledButton(onPressed: _save, child: const Text('Simpan penilaian'))),
-                  ])
-                : Row(children: [
-                    if (AppScope.of(context).db['recOn'] != false) ...[
-                      OutlinedButton(onPressed: _toggleRec, child: Text(_recording ? '■ Berhenti' : (_recPath != null ? '🎙️ Rekam ulang' : '🎙️ Rekam'))),
-                      const SizedBox(width: 10),
-                    ],
-                    Expanded(child: FilledButton(onPressed: _reveal, child: const Text('👀 Lihat & nilai'))),
-                  ]),
-          ),
+          child: SafeArea(top: false, child: bottom),
         ),
       ]),
     );

@@ -341,10 +341,19 @@ class SetelanScreen extends StatelessWidget {
           SoftCard(
             padding: EdgeInsets.zero,
             child: SwitchListTile(
+              value: app.db['voice'] != false,
+              onChanged: (v) => app.setValue('voice', v),
+              title: const Text('Cek suara otomatis', style: TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: const Text('Aplikasi mendengarkan bacaan dan membuka kata yang benar. Butuh internet di kebanyakan HP.'),
+            ),
+          ),
+          SoftCard(
+            padding: EdgeInsets.zero,
+            child: SwitchListTile(
               value: app.db['recOn'] != false,
               onChanged: (v) => app.setValue('recOn', v),
               title: const Text('Rekam untuk Ibu', style: TextStyle(fontWeight: FontWeight.w800)),
-              subtitle: const Text('Tombol rekam muncul saat murojaah, supaya Ibu bisa mendengar'),
+              subtitle: const Text('Tombol rekam muncul di mode nilai sendiri, supaya Ibu bisa mendengar'),
             ),
           ),
           const SectionTitle('Orang tua'),
@@ -363,7 +372,7 @@ class SetelanScreen extends StatelessWidget {
             ]),
           ),
           const SizedBox(height: 12),
-          const Text('Susun Ayat · versi Flutter tahap 3 (uji coba)', textAlign: TextAlign.center, style: TextStyle(color: Colors.black45, fontSize: 12)),
+          const Text('Susun Ayat · versi Flutter tahap 4 (uji coba)', textAlign: TextAlign.center, style: TextStyle(color: Colors.black45, fontSize: 12)),
         ],
       ),
     );
