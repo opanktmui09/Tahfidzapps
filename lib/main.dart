@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'core.dart';
+import 'game_screens.dart';
+import 'hafalan_screens.dart';
 import 'quran_screens.dart';
 import 'screens.dart';
 

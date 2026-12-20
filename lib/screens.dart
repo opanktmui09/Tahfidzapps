@@ -1,9 +1,38 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'core.dart';
-import 'quran_screens.dart';
 
 // ---------- profil ----------
+class ProfileAvatar extends StatelessWidget {
+  final Map<String, dynamic> p;
+  final double size;
+  const ProfileAvatar(this.p, {super.key, this.size = 40});
+
+  @override
+  Widget build(BuildContext context) => AvatarView(emoji: '${p['av'] ?? '🦁'}', photo: p['photo'] as String?, size: size);
+}
+
+class AvatarView extends StatelessWidget {
+  final String emoji;
+  final String? photo;
+  final double size;
+  const AvatarView({super.key, required this.emoji, this.photo, this.size = 40});
+
+  @override
+  Widget build(BuildContext context) {
+    final path = photo;
+    if (path != null && path.isNotEmpty) {
+      final f = File(path);
+      if (f.existsSync()) return ClipOval(child: Image.file(f, width: size, height: size, fit: BoxFit.cover));
+    }
+    return SizedBox(width: size, height: size, child: FittedBox(child: Text(emoji)));
+  }
+}
+
 class ProfilesScreen extends StatelessWidget {
   const ProfilesScreen({super.key});
 
@@ -28,14 +57,14 @@ class ProfilesScreen extends StatelessWidget {
                 SoftCard(
                   onTap: () => app.selectProfile(p['id'] as String?),
                   child: Row(children: [
-                    Text('${p['av'] ?? '🦁'}', style: const TextStyle(fontSize: 40)),
+                    ProfileAvatar(p, size: 52),
                     const SizedBox(width: 14),
                     Expanded(child: Text('${p['name'] ?? 'Anak'}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
-                    const Icon(Icons.chevron_right, color: kMuted),
+                    IconButton(tooltip: 'Ubah profil', icon: const Icon(Icons.edit, color: kMuted), onPressed: () => openProfileEditor(context, profile: p)),
                   ]),
                 ),
             SoftCard(
-              onTap: () => showAddProfile(context),
+              onTap: () => openProfileEditor(context),
               child: const Row(children: [
                 Text('➕', style: TextStyle(fontSize: 32)),
                 SizedBox(width: 14),
@@ -49,60 +78,151 @@ class ProfilesScreen extends StatelessWidget {
   }
 }
 
-Future<void> showAddProfile(BuildContext context) async {
+void openProfileEditor(BuildContext context, {Map<String, dynamic>? profile}) {
   final app = AppScope.of(context);
-  if (app.profiles.length >= app.maxProfiles) {
+  if (profile == null && app.profiles.length >= app.maxProfiles) {
     toast(context, app.isPrem ? 'Premium Keluarga: sampai 4 anak.' : 'Versi gratis untuk 1 anak. Sampai 4 anak ada di Premium (buka dari Mode Ibu).');
     return;
   }
-  final name = TextEditingController();
-  var avatar = kAvatars[app.profiles.length % kAvatars.length];
-  await showDialog<void>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setLocal) => AlertDialog(
-        title: const Text('Profil baru'),
-        content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(controller: name, maxLength: 16, autofocus: true, decoration: const InputDecoration(labelText: 'Nama anak')),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final a in kAvatars)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () => setLocal(() => avatar = a),
-                    child: Container(
-                      width: 48,
-                      height: 48,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: a == avatar ? kSoft : Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: a == avatar ? kGreen : Colors.transparent, width: 2),
-                      ),
-                      child: Text(a, style: const TextStyle(fontSize: 28)),
-                    ),
-                  ),
-              ],
+  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ProfileEditorScreen(profile: profile)));
+}
+
+class ProfileEditorScreen extends StatefulWidget {
+  final Map<String, dynamic>? profile;
+  const ProfileEditorScreen({super.key, this.profile});
+
+  @override
+  State<ProfileEditorScreen> createState() => _ProfileEditorScreenState();
+}
+
+class _ProfileEditorScreenState extends State<ProfileEditorScreen> {
+  late final TextEditingController _name;
+  late String _avatar;
+  String? _photo;
+  bool _sureDelete = false;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final p = widget.profile;
+    _name = TextEditingController(text: p == null ? '' : '${p['name'] ?? ''}');
+    _avatar = p == null ? kAvatars[DateTime.now().millisecond % kAvatars.length] : '${p['av'] ?? kAvatars[0]}';
+    _photo = p?['photo'] as String?;
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pick(ImageSource source) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final x = await ImagePicker().pickImage(source: source, maxWidth: 600, maxHeight: 600, imageQuality: 85);
+      if (x != null) {
+        final dir = await getApplicationDocumentsDirectory();
+        final path = '${dir.path}/avatar_${DateTime.now().millisecondsSinceEpoch}.jpg';
+        await File(x.path).copy(path);
+        if (mounted) setState(() => _photo = path);
+      }
+    } catch (_) {
+      if (mounted) toast(context, 'Foto tidak bisa diambil. Coba lagi atau pakai avatar.');
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  void _save() {
+    final app = AppScope.of(context);
+    final name = _name.text.trim().isEmpty ? 'Anak' : _name.text.trim();
+    final p = widget.profile;
+    if (p == null) {
+      app.addProfile(name, _avatar, photo: _photo);
+    } else {
+      p['name'] = name;
+      p['av'] = _avatar;
+      p['photo'] = _photo;
+      app.save();
+    }
+    Navigator.pop(context);
+  }
+
+  void _delete() {
+    if (!_sureDelete) {
+      setState(() => _sureDelete = true);
+      return;
+    }
+    final app = AppScope.of(context);
+    final p = widget.profile!;
+    Navigator.pop(context);
+    app.deleteProfile(p['id'] as String?);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.profile == null ? 'Profil baru' : 'Ubah profil')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Center(
+            child: Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, border: Border.all(color: kGold, width: 4)),
+              child: AvatarView(emoji: _avatar, photo: _photo, size: 110),
             ),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
-          FilledButton(
-            onPressed: () {
-              app.addProfile(name.text, avatar);
-              Navigator.pop(ctx);
-            },
-            child: const Text('Simpan'),
           ),
+          const SizedBox(height: 14),
+          TextField(controller: _name, maxLength: 16, decoration: const InputDecoration(labelText: 'Nama anak', border: OutlineInputBorder(), filled: true, fillColor: Colors.white)),
+          const SectionTitle('Foto sendiri'),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            FilledButton.tonal(onPressed: _busy ? null : () => _pick(ImageSource.camera), child: const Text('📷 Kamera')),
+            FilledButton.tonal(onPressed: _busy ? null : () => _pick(ImageSource.gallery), child: const Text('🖼️ Galeri')),
+            if (_photo != null) OutlinedButton(onPressed: () => setState(() => _photo = null), child: const Text('Hapus foto')),
+          ]),
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text('Foto hanya disimpan di HP ini, tidak dikirim ke mana pun.', style: TextStyle(color: kMuted, fontSize: 12)),
+          ),
+          const SectionTitle('Atau pilih avatar'),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final a in kAvatars)
+                InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => setState(() {
+                    _avatar = a;
+                    _photo = null;
+                  }),
+                  child: Container(
+                    width: 50,
+                    height: 50,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: (a == _avatar && _photo == null) ? kSoft : Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: (a == _avatar && _photo == null) ? kGreen : Colors.transparent, width: 2),
+                    ),
+                    child: Text(a, style: const TextStyle(fontSize: 28)),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          FilledButton(onPressed: _save, child: const Text('Simpan')),
+          if (widget.profile != null)
+            TextButton(
+              onPressed: _delete,
+              child: Text(_sureDelete ? 'Yakin? Ketuk lagi untuk hapus' : 'Hapus profil', style: const TextStyle(color: Color(0xFFE5484D))),
+            ),
         ],
       ),
-    ),
-  );
+    );
+  }
 }
 
 // ---------- PIN Mode Ibu ----------
@@ -149,82 +269,6 @@ Future<bool> askPin(BuildContext context) async {
     ),
   );
   return ok == true;
-}
-
-// ---------- beranda ----------
-class BerandaScreen extends StatelessWidget {
-  final void Function(int) onOpenTab;
-  const BerandaScreen({super.key, required this.onOpenTab});
-
-  @override
-  Widget build(BuildContext context) {
-    final app = AppScope.of(context);
-    final p = app.me!;
-    final last = app.lastRead;
-    return Scaffold(
-      appBar: AppBar(title: Text('${p['av'] ?? ''} ${p['name'] ?? ''}')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (last != null)
-            SoftCard(
-              color: kGreen,
-              onTap: () => openReader(context, 's', (last['s'] as num).toInt(), at: (last['n'] as num).toInt()),
-              child: Row(children: [
-                const Text('📖', style: TextStyle(fontSize: 32)),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    const Text('Lanjutkan membaca', style: TextStyle(color: Color(0xFFD6F0E8), fontSize: 13)),
-                    Text('${QuranData.surah((last['s'] as num).toInt()).name} · ayat ${last['n']}',
-                        style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
-                  ]),
-                ),
-                const Icon(Icons.play_arrow, color: Colors.white),
-              ]),
-            ),
-          SoftCard(
-            onTap: () => onOpenTab(1),
-            child: const Row(children: [
-              Text('📖', style: TextStyle(fontSize: 36)),
-              SizedBox(width: 12),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Al-Quran', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-                  Text('Baca, murottal, penanda, mode hafalan', style: TextStyle(color: Colors.black54)),
-                ]),
-              ),
-            ]),
-          ),
-          const SoftCard(
-            color: kSoft,
-            child: Text(
-              'Versi Flutter tahap 1. Misi harian, Hafalanku, game, Kebun Hafalan, dan lencana menyusul di tahap berikutnya.',
-              style: TextStyle(color: kGreenDark, height: 1.4),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ---------- main (tahap 2) ----------
-class MainScreen extends StatelessWidget {
-  const MainScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('🎮 Main & Murojaah')),
-      body: const Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text('Tujuh game murojaah dan Kebun Hafalan menyusul di tahap 2.', textAlign: TextAlign.center, style: TextStyle(color: kMuted, fontSize: 16)),
-        ),
-      ),
-    );
-  }
 }
 
 // ---------- mode ibu (dasar) ----------
@@ -302,9 +346,10 @@ class SetelanScreen extends StatelessWidget {
           const SectionTitle('Profil'),
           SoftCard(
             child: Row(children: [
-              Text('${p['av'] ?? ''}', style: const TextStyle(fontSize: 36)),
+              ProfileAvatar(p, size: 48),
               const SizedBox(width: 12),
               Expanded(child: Text('${p['name'] ?? ''}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
+              FilledButton.tonal(onPressed: () => openProfileEditor(context, profile: p), child: const Text('Ubah')),
             ]),
           ),
           SoftCard(
@@ -366,7 +411,7 @@ class SetelanScreen extends StatelessWidget {
             ]),
           ),
           const SizedBox(height: 12),
-          const Text('Susun Ayat · versi Flutter tahap 1 (uji coba)', textAlign: TextAlign.center, style: TextStyle(color: Colors.black45, fontSize: 12)),
+          const Text('Susun Ayat · versi Flutter tahap 2 (uji coba)', textAlign: TextAlign.center, style: TextStyle(color: Colors.black45, fontSize: 12)),
         ],
       ),
     );

@@ -16,7 +16,11 @@ const kMuted = Color(0xFF8A7A50);
 const kHidden = Color(0xFFCDBF95);
 const kHighlight = Color(0xFFFFF3CC);
 
-const kAvatars = ['🦁', '🐯', '🐼', '🐰', '🦊', '🐻', '🐨', '🐸', '🐧', '🦄', '🐱', '🐵', '🐥', '🐢', '🐬', '🦋'];
+const kAvatars = [
+  '🦁', '🐯', '🐼', '🐰', '🦊', '🐻', '🐨', '🐸', '🐧', '🦄', '🐱', '🐵', '🐥', '🐢', '🐬', '🦋',
+  '🐘', '🦒', '🦓', '🐪', '🦉', '🦜', '🐳', '🐙', '🐝', '🐞', '🦕', '🐲',
+  '🚀', '⚽', '🏀', '🎨', '🎸', '🚲', '🌈', '⭐', '🌙', '🌻', '🍉', '🍓', '👑', '🎈', '🤖', '🧸',
+];
 const kBismillah = 'بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ';
 
 String arDigits(int n) {
@@ -182,13 +186,19 @@ class AppState extends ChangeNotifier {
   }
 
   // profil
-  bool addProfile(String name, String avatar) {
+  bool addProfile(String name, String avatar, {String? photo}) {
     if (profiles.length >= maxProfiles) return false;
     final id = 'p${DateTime.now().millisecondsSinceEpoch}';
-    profiles.add(<String, dynamic>{'id': id, 'name': name.trim().isEmpty ? 'Anak' : name.trim(), 'av': avatar, 'prog': <String, dynamic>{}});
+    profiles.add(<String, dynamic>{'id': id, 'name': name.trim().isEmpty ? 'Anak' : name.trim(), 'av': avatar, 'photo': photo, 'prog': <String, dynamic>{}});
     db['cur'] = id;
     save();
     return true;
+  }
+
+  void deleteProfile(String? id) {
+    profiles.removeWhere((p) => p is Map && p['id'] == id);
+    if (db['cur'] == id) db['cur'] = null;
+    save();
   }
 
   void selectProfile(String? id) {

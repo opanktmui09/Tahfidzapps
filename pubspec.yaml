@@ -1,7 +1,7 @@
 name: susun_ayat
 description: Susun Ayat - teman murojaah anak.
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -12,6 +12,8 @@ dependencies:
   shared_preferences: ^2.2.0
   just_audio: ^0.9.36
   scrollable_positioned_list: ^0.3.8
+  image_picker: ^1.0.7
+  path_provider: ^2.1.2
 
 dev_dependencies:
   flutter_test:
