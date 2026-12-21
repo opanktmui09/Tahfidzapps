@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
@@ -366,6 +368,10 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
   final AudioRecorder _recorder = AudioRecorder();
   bool _recording = false;
   String? _recPath;
+  int _recSecs = 0;
+  Timer? _recTimer;
+  final AudioPlayer _player = AudioPlayer();
+  bool _playing = false;
 
   // cek suara
   final SpeechToText _stt = SpeechToText();
@@ -409,18 +415,59 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
   @override
   void dispose() {
     _listening = false;
+    _recTimer?.cancel();
     _stt.cancel();
     _recorder.dispose();
+    _player.dispose();
     super.dispose();
+  }
+
+  Future<void> _setMode(bool voice) async {
+    if (voice == _voice) return;
+    if (_listening) await _toggleMic();
+    if (_recording) await _toggleRec();
+    if (mounted) setState(() => _voice = voice);
+  }
+
+  Future<void> _playBack() async {
+    final path = _recPath;
+    if (path == null) return;
+    if (_playing) {
+      await _player.stop();
+      if (mounted) setState(() => _playing = false);
+      return;
+    }
+    try {
+      setState(() => _playing = true);
+      await _player.setFilePath(path);
+      await _player.play();
+    } catch (_) {
+      if (mounted) toast(context, 'Rekaman tidak bisa diputar.');
+    }
+    if (mounted) setState(() => _playing = false);
   }
 
   // ----- rekam -----
   Future<void> _toggleRec() async {
     if (_recording) {
       String? path;
+      _recTimer?.cancel();
       try {
         path = await _recorder.stop();
       } catch (_) {}
+      if (path != null) {
+        final f = File(path);
+        if (!f.existsSync() || f.lengthSync() < 1000) {
+          path = null;
+          if (mounted) toast(context, 'Rekaman kosong. Coba rekam lagi, pastikan mikrofon tidak dipakai aplikasi lain.');
+        }
+      }
+      final old = _recPath;
+      if (path != null && old != null && old != path) {
+        try {
+          File(old).deleteSync();
+        } catch (_) {}
+      }
       if (mounted) {
         setState(() {
           _recording = false;
@@ -436,7 +483,16 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
       }
       final dir = await getApplicationDocumentsDirectory();
       final path = '${dir.path}/rec_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      if (_playing) {
+        await _player.stop();
+        _playing = false;
+      }
       await _recorder.start(const RecordConfig(), path: path);
+      _recSecs = 0;
+      _recTimer?.cancel();
+      _recTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() => _recSecs++);
+      });
       if (mounted) setState(() => _recording = true);
     } catch (_) {
       if (mounted) toast(context, 'Tidak bisa merekam di perangkat ini.');
@@ -737,7 +793,9 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
     } else if (_revealed) {
       help = 'Nilai tiap ayat dengan jujur 😊';
     } else {
-      help = _recording ? '🔴 Merekam… baca semua ayat dari hafalanmu.' : 'Baca semua ayat dari hafalanmu, setelah itu ketuk "Lihat & nilai".';
+      help = _recording
+          ? '🔴 Merekam… baca semua ayat dari hafalanmu.'
+          : (_recPath != null ? 'Rekaman tersimpan ✓ Dengar dulu kalau mau, lalu ketuk "Lihat & nilai".' : 'Ketuk "Mulai rekam", baca dari hafalanmu, lalu ketuk "Lihat & nilai".');
     }
 
     Widget bottom;
@@ -758,14 +816,9 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
           const SizedBox(width: 12),
           OutlinedButton(onPressed: _finishing ? null : _finishVoice, child: const Text('✅ Selesai')),
         ]),
-        TextButton(
-          onPressed: _finishing
-              ? null
-              : () async {
-                  if (_listening) await _toggleMic();
-                  if (mounted) setState(() => _voice = false);
-                },
-          child: const Text('Nilai sendiri saja'),
+        const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child: Text('Mode ini tidak merekam. Untuk rekaman Ibu, pilih "Rekam & nilai" di atas.', textAlign: TextAlign.center, style: TextStyle(color: Colors.black38, fontSize: 12)),
         ),
       ]);
     } else if (_revealed) {
@@ -782,12 +835,26 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
         Expanded(child: FilledButton(onPressed: _saveSelf, child: const Text('Simpan penilaian'))),
       ]);
     } else {
-      bottom = Row(children: [
-        if (AppScope.of(context).db['recOn'] != false) ...[
-          OutlinedButton(onPressed: _toggleRec, child: Text(_recording ? '■ Berhenti' : (_recPath != null ? '🎙️ Rekam ulang' : '🎙️ Rekam'))),
-          const SizedBox(width: 10),
-        ],
-        Expanded(child: FilledButton(onPressed: _reveal, child: const Text('👀 Lihat & nilai'))),
+      final canRec = AppScope.of(context).db['recOn'] != false;
+      String mmss(int s) => '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+      bottom = Column(mainAxisSize: MainAxisSize.min, children: [
+        if (canRec)
+          Row(children: [
+            Expanded(
+              child: FilledButton.tonal(
+                key: const Key('rec'),
+                style: FilledButton.styleFrom(backgroundColor: _recording ? const Color(0xFFFFE0E0) : null),
+                onPressed: _toggleRec,
+                child: Text(_recording ? '■ Berhenti merekam  ${mmss(_recSecs)}' : (_recPath != null ? '🎙️ Rekam ulang' : '🎙️ Mulai rekam')),
+              ),
+            ),
+            if (_recPath != null && !_recording) ...[
+              const SizedBox(width: 10),
+              OutlinedButton(key: const Key('playback'), onPressed: _playBack, child: Text(_playing ? '■ Stop' : '▶ Dengar')),
+            ],
+          ]),
+        if (canRec) const SizedBox(height: 8),
+        SizedBox(width: double.infinity, child: FilledButton(key: const Key('reveal'), onPressed: _reveal, child: const Text('👀 Lihat & nilai'))),
       ]);
     }
 
@@ -805,6 +872,19 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
       ),
       body: Column(children: [
         if (_voice) LinearProgressIndicator(value: _exp.isEmpty ? 0 : done / _exp.length, color: kGold, backgroundColor: kGreenDark, minHeight: 8),
+        if (!_revealed && !_finishing && _p == 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            child: SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(value: true, label: Text('🎤 Cek suara')),
+                ButtonSegment(value: false, label: Text('🎙️ Rekam & nilai')),
+              ],
+              selected: {_voice},
+              showSelectedIcon: false,
+              onSelectionChanged: (s) => _setMode(s.first),
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
           child: Text(help, textAlign: TextAlign.center, style: const TextStyle(color: kMuted, fontSize: 13)),

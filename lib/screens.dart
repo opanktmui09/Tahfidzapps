@@ -343,7 +343,7 @@ class SetelanScreen extends StatelessWidget {
             child: SwitchListTile(
               value: app.db['voice'] != false,
               onChanged: (v) => app.setValue('voice', v),
-              title: const Text('Cek suara otomatis', style: TextStyle(fontWeight: FontWeight.w800)),
+              title: const Text('Mulai dengan cek suara', style: TextStyle(fontWeight: FontWeight.w800)),
               subtitle: const Text('Aplikasi mendengarkan bacaan dan membuka kata yang benar. Butuh internet di kebanyakan HP.'),
             ),
           ),
@@ -353,7 +353,7 @@ class SetelanScreen extends StatelessWidget {
               value: app.db['recOn'] != false,
               onChanged: (v) => app.setValue('recOn', v),
               title: const Text('Rekam untuk Ibu', style: TextStyle(fontWeight: FontWeight.w800)),
-              subtitle: const Text('Tombol rekam muncul di mode nilai sendiri, supaya Ibu bisa mendengar'),
+              subtitle: const Text('Tombol rekam muncul di mode "Rekam & nilai", supaya Ibu bisa mendengar'),
             ),
           ),
           const SectionTitle('Orang tua'),
