@@ -24,7 +24,7 @@ void main() {
     toggleHafalan(app, app.me!, 114, 1, 6);
 
     // beri waktu skrip CI memberi izin mikrofon lewat adb
-    await Future<void>.delayed(const Duration(seconds: 20));
+    await Future<void>.delayed(const Duration(seconds: 8));
 
     await tester.pumpWidget(AppScope(notifier: app, child: const MaterialApp(home: MurojaahScreen(queue: ['114:1-6']))));
     await tester.pumpAndSettle();
