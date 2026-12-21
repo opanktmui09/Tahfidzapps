@@ -30,14 +30,27 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const Key('rec')));
-    await tester.pump(const Duration(milliseconds: 500));
+    for (var i = 0; i < 20 && find.textContaining('Berhenti merekam').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 500)));
+      await tester.pump();
+    }
+    for (final w in find.byType(SnackBar).evaluate()) {
+      // ignore: avoid_print
+      print('SNACKBAR: ${((w.widget as SnackBar).content as Text).data}');
+    }
     expect(find.textContaining('Berhenti merekam'), findsOneWidget, reason: 'perekaman harus sudah mulai');
 
     await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 4)));
     await tester.pump();
     await tester.tap(find.byKey(const Key('rec')));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));
-    await tester.pumpAndSettle();
+    for (var i = 0; i < 20 && find.byKey(const Key('playback')).evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 500)));
+      await tester.pump();
+    }
+    for (final w in find.byType(SnackBar).evaluate()) {
+      // ignore: avoid_print
+      print('SNACKBAR: ${((w.widget as SnackBar).content as Text).data}');
+    }
     expect(find.byKey(const Key('playback')), findsOneWidget, reason: 'tombol Dengar muncul setelah rekaman tersimpan');
 
     await tester.tap(find.byKey(const Key('reveal')));

@@ -494,7 +494,8 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
         if (mounted) setState(() => _recSecs++);
       });
       if (mounted) setState(() => _recording = true);
-    } catch (_) {
+    } catch (e) {
+      debugPrint('Gagal mulai rekam: $e');
       if (mounted) toast(context, 'Tidak bisa merekam di perangkat ini.');
     }
   }
