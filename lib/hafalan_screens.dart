@@ -477,7 +477,9 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
       return;
     }
     try {
+      debugPrint('REC: cek izin');
       if (!await _recorder.hasPermission()) {
+        debugPrint('REC: izin ditolak');
         if (mounted) toast(context, 'Izin mikrofon belum diberikan. Murojaah tetap bisa tanpa rekaman.');
         return;
       }
@@ -487,7 +489,9 @@ class _MurojaahScreenState extends State<MurojaahScreen> {
         await _player.stop();
         _playing = false;
       }
+      debugPrint('REC: mulai $path');
       await _recorder.start(const RecordConfig(), path: path);
+      debugPrint('REC: berjalan');
       _recSecs = 0;
       _recTimer?.cancel();
       _recTimer = Timer.periodic(const Duration(seconds: 1), (_) {
